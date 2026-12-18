@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Kuschelwald · prototype</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #bfe3f2; overflow: hidden;
+    font-family: system-ui, -apple-system, sans-serif; -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent; touch-action: none; }
+  canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; }
+  .msg { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 12px; text-align: center; color: #2b4a3a; font-size: 20px;
+    background: #bfe3f2; padding: 24px; box-sizing: border-box; }
+  .msg small { font-size: 14px; opacity: .7; }
+  #turn { display: none; z-index: 2; }
+  @media (orientation: portrait) and (pointer: coarse) { #turn { display: flex; } }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="loading" class="msg">Loading the forest…<small>about 11 MB</small></div>
+<div id="turn" class="msg"><span style="font-size:48px">↻</span>Please turn your phone sideways</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@rive-app/webgl2@2.61.0/rive.js"></script>
+<script>
+  // The game file uses referenced assets: images and sounds sit next to it in game/
+  // (Rive Editor export, names = name-assetId.ext, listed in game/manifest.json).
+  // All of them are fetched and decoded BEFORE the game starts, so the game script
+  // finds every sound in init (context:audio) and no image pops in late.
+  const DIR = 'game/';
+  const loading = document.getElementById('loading');
+  const ready = {};   // file name -> decoded image / audio
+
+  async function preload() {
+    const files = await (await fetch(DIR + 'manifest.json')).json();
+    if (rive.RuntimeLoader && rive.RuntimeLoader.awaitInstance) await rive.RuntimeLoader.awaitInstance();
+    await Promise.all(files.map(async name => {
+      const r = await fetch(DIR + name);
+      if (!r.ok) { console.warn('missing file', name); return; }
+      const data = new Uint8Array(await r.arrayBuffer());
+      ready[name] = name.endsWith('.png') || name.endsWith('.jpg') || name.endsWith('.webp')
+        ? await rive.decodeImage(data)
+        : await rive.decodeAudio(data);
+    }));
+  }
+
+  function loadAsset(asset, bytes) {
+    if (asset.cdnUuid.length > 0 || bytes.length > 0) return false; // embedded or CDN: runtime handles it
+    const item = ready[asset.uniqueFilename];
+    if (!item) { console.warn('asset not in the export:', asset.uniqueFilename); return false; }
+    if (asset.isImage) asset.setRenderImage(item);
+    else if (asset.isAudio) asset.setAudioSource(item);
+    return true;
+  }
+
+  const canvas = document.getElementById('game');
+  let r;
+  preload().then(start).catch(e => {
+    loading.innerHTML = 'The game could not load.<small>' + e.message + '</small>';
+  });
+
+  function start() {
+  r = new rive.Rive({
+    src: DIR + 'game_a.riv',
+    canvas,
+    artboard: 'GameTest',
+    stateMachine: 'GameSM',
+    autoplay: true,
+    autoBind: true,
+    layout: new rive.Layout({ fit: rive.Fit.Contain, alignment: rive.Alignment.Center }),
+    assetLoader: loadAsset,
+    onLoad: () => { r.resizeDrawingSurfaceToCanvas(); loading.style.display = 'none'; },
+    onLoadError: e => { loading.innerHTML = 'The game could not load.<small>' + (e && e.data || '') + '</small>'; },
+  });
+  }
+  window.addEventListener('resize', () => r && r.resizeDrawingSurfaceToCanvas());
+</script>
+</body>
+</html>
